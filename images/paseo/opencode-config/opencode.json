@@ -51,6 +51,7 @@
     },
     "bash": {
       "*": "allow",
+      "python*": "deny",
       "cat /run/secrets/*": "deny",
       "cat ~/.ssh/*": "deny",
       "cat .env": "deny",
