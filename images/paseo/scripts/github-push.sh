@@ -7,9 +7,11 @@
 #
 # This script NEVER modifies git remote configuration. It pushes to an
 # explicit URL built from the target repo, leaving `origin` (and every other
-# remote) exactly as found. Verification after a push: `git ls-remote
-# https://github.com/<org>/<repo>.git <ref>` — always against the URL, never
-# against a local remote.
+# remote) exactly as found. The token reaches git per command, through a
+# credential helper that reads it from the environment of that one git
+# process: it is in no URL, in no process's arguments and in no file.
+# Verification after a push: `git ls-remote https://github.com/<org>/<repo>.git
+# <ref>` — always against the URL, never against a local remote.
 #
 # If push fails with a permissions/installation error, the token was likely
 # generated for the wrong GitHub App installation. Do NOT keep retrying —
@@ -51,13 +53,16 @@ if ! TOKEN=$(github-app-token "" "$REPO_OWNER"); then
 fi
 [ -n "$TOKEN" ] && [ "$TOKEN" != "null" ] || { echo "Error: empty token returned" >&2; hint; exit 1; }
 
-PUSH_URL="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+PUSH_URL="https://github.com/${REPO}.git"
+# The empty helper clears the configured list, so the token minted above is the
+# one this push uses; the next is a shell function git runs with `get`.
+PUSH_HELPER='!f() { [ "$1" = get ] && printf "username=x-access-token\npassword=%s\n" "$GITHUB_PUSH_TOKEN"; }; f'
 set +e
-OUT=$(git push "$PUSH_URL" "$BRANCH" 2>&1)
+OUT=$(GITHUB_PUSH_TOKEN="$TOKEN" git -c credential.helper= -c "credential.helper=$PUSH_HELPER" push "$PUSH_URL" "$BRANCH" 2>&1)
 RC=$?
 set -e
-# redact the credential from any git output before printing
-echo "$OUT" | sed "s|x-access-token:[^@]*@|x-access-token:***@|g"
+# defence in depth: should git ever print the token, it is not shown
+echo "$OUT" | sed "s|${TOKEN}|***|g"
 
 if [ $RC -ne 0 ]; then
   echo "Error: push failed for ${REPO} (ref ${BRANCH})" >&2
