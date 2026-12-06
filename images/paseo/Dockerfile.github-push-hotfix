@@ -1,0 +1,2 @@
+FROM ghcr.io/coderyoss/codery:paseo-python
+COPY scripts/github-push.sh /usr/local/bin/github-push
