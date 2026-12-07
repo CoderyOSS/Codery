@@ -106,6 +106,7 @@ github-push                              # push current branch (repo from origin
 github-push my-branch                    # push named branch
 github-push v1.0.0                       # push a tag (same command)
 github-push my-branch org/repo           # explicit repo when auto-detect fails
+github-push --force --expect <sha> <ref> [org/repo]   # force-with-lease: the SHA you last saw on the ref is required; refused for the default branch and for tags
 ```
 If push fails with a permissions/installation error, the token was probably
 generated for the wrong GitHub App installation. Do NOT keep retrying — run
