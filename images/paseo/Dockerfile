@@ -4,7 +4,7 @@
 # git tooling for GitHub App auth, and a hardened sshd (tailnet-only :2222
 # via CoderyCI's stable-port proxy). Base pinned to the iPad app's protocol
 # version; bump deliberately together with app expectations.
-FROM ghcr.io/getpaseo/paseo:0.11.4
+FROM ghcr.io/getpaseo/paseo:0.19.3
 
 USER root
 # OpenCode agent CLI — prebuilt binary via npm wrapper (glibc base image,
