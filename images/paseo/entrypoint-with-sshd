@@ -12,10 +12,15 @@ KEYS_DIR=/etc/ssh/host_keys
 mkdir -p "$KEYS_DIR"
 if [ ! -f "$KEYS_DIR/ssh_host_ed25519_key" ]; then
     echo "[sshd] generating host key (first boot)"
-    ssh-keygen -t ed25519 -f "$KEYS_DIR/ssh_host_ed25519_key" -N '' -C "codery-paseo"
+    ssh-keygen -t ed25519 -f "$KEYS_DIR/ssh_host_ed25519_key" -N '' -C "codery-paseo" \
+        || echo "[sshd] WARN: host key generation failed" >&2
 fi
 
-/usr/sbin/sshd -f /etc/ssh/sshd_config
-echo "[sshd] listening on :2023 (published as tailnet-only :2222)"
+# Failure-tolerant on purpose: the paseo daemon must boot even when sshd can't.
+if /usr/sbin/sshd -f /etc/ssh/sshd_config; then
+    echo "[sshd] listening on :2023 (published as tailnet-only :2222)"
+else
+    echo "[sshd] WARN: failed to start; daemon continuing without SSH" >&2
+fi
 
 exec /usr/local/bin/paseo-docker-entrypoint "$@"
