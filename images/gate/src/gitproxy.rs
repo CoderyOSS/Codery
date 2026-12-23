@@ -793,6 +793,24 @@ async fn receive_pack(
     };
     let repo_full = format!("{owner}/{repo}");
 
+    // Per-project scoping (item 002): a scoped agent pushing outside its
+    // granted repos is denied before classification, policy, or approval
+    // could ever forward the push. Unscoped agents are unaffected.
+    let scoped_denied = {
+        let guard = gs.state.lock().expect("state lock must be poison-free");
+        crate::scoping::scope_denies(&guard, &agent_name, &repo_full)
+    };
+    if scoped_denied {
+        audit_push(
+            &gs.audit,
+            &agent_name,
+            &repo_full,
+            "deny",
+            &format!("scoping: agent '{agent_name}' is not granted {repo_full}"),
+        );
+        return err_response();
+    }
+
     let blocked = {
         let guard = gs.state.lock().expect("state lock must be poison-free");
         guard.is_blocked(&repo_full).unwrap_or(true)

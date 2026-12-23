@@ -18,6 +18,7 @@ pub mod policy;
 pub mod registry;
 pub mod rolemapping;
 pub mod routes;
+pub mod scoping;
 pub mod sphere;
 pub mod state;
 pub mod tasks;

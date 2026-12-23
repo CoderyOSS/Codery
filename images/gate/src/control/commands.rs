@@ -35,14 +35,16 @@ use crate::types::Role;
 /// here — the guided walkthrough owns it (its replies edit the command
 /// bubble and may fresh-send on a stale resume); the dispatcher yields it.
 const UNKNOWN_COMMAND: &str =
-    "Unknown command. Available: /pending, /status, /block owner/repo, /unblock owner/repo, /token mint|revoke|list, /grant owner/repo [role], /elevate owner/repo role, /revoke owner/repo, /rotate, /disconnect, /setup";
+    "Unknown command. Available: /pending, /status, /block owner/repo, /unblock owner/repo, /token mint|revoke|list, /grant owner/repo [role] [for agent], /elevate owner/repo role, /revoke owner/repo, /rotate, /disconnect, /setup";
 
 /// Usage line for /block and /unblock.
 const BLOCK_USAGE: &str = "Usage: /block owner/repo — or /unblock owner/repo";
 
-/// Usage line for /grant (GATE-010): repo grammar + optional tier.
+/// Usage line for /grant (GATE-010): repo grammar + optional tier. The
+/// `for agent` suffix (item 002) scopes the grant to one agent token —
+/// its pushes are then limited to this repo at the gate.
 const GRANT_USAGE: &str =
-    "Usage: /grant owner/repo [role] — role: read|triage|write|maintain|admin (default write)";
+    "Usage: /grant owner/repo [role] [for agent] — role: read|triage|write|maintain|admin (default write); 'for agent' scopes the grant to one agent token (pushes limited to this repo)";
 
 /// Usage line for /revoke (GATE-010 §10): the lower-or-remove menu.
 const REVOKE_USAGE: &str =
@@ -191,10 +193,32 @@ impl Commands {
             )
                 .into();
         };
-        let intended = match rest.first() {
-            None => Role::Write,
+        let (intended, scope_agent) = match rest.first() {
+            None => (Role::Write, None),
+            Some(word) if *word == "for" => match rest.get(1) {
+                Some(agent) => (Role::Write, Some(*agent)),
+                None => {
+                    return (
+                        format!("'for' needs an agent name. {GRANT_USAGE}"),
+                        Vec::new(),
+                    )
+                        .into()
+                }
+            },
             Some(word) => match role_from_arg(word) {
-                Some(role) => role,
+                Some(role) => match rest.get(1) {
+                    Some(&"for") => match rest.get(2) {
+                        Some(agent) => (role, Some(*agent)),
+                        None => {
+                            return (
+                                format!("'for' needs an agent name. {GRANT_USAGE}"),
+                                Vec::new(),
+                            )
+                                .into()
+                        }
+                    },
+                    _ => (role, None),
+                },
                 None => {
                     return (format!("Unknown role '{word}'. {GRANT_USAGE}"), Vec::new()).into();
                 }
@@ -206,9 +230,31 @@ impl Commands {
         };
         let flow = flow.clone();
         let login = flow.deps.machine_login.clone();
+        // Item 002: an agent-scoped grant binds the repo to one agent
+        // token before the flow starts — the machine-side flow below is
+        // unchanged (GitHub access still belongs to the machine account;
+        // the binding only narrows what THIS token may push).
+        if let Some(agent) = scope_agent {
+            let grant_result = self
+                .deps
+                .state
+                .lock()
+                .expect("state lock must be poison-free")
+                .agent_grant_upsert(agent, &repo);
+            if let Err(e) = grant_result {
+                return (
+                    format!("Could not scope the grant to agent '{agent}': {e}"),
+                    Vec::new(),
+                )
+                    .into();
+            }
+        }
         let ack = format!(
-            "Grant flow started for {repo} (intended role: {intended}). Instructions \
-             below — I'll confirm here when access is verified."
+            "Grant flow started for {repo} (intended role: {intended}{}). Instructions \
+             below — I'll confirm here when access is verified.",
+            scope_agent
+                .map(|a| format!("; scoped to agent '{a}' — its pushes are limited to this repo"))
+                .unwrap_or_default(),
         );
         tokio::spawn(async move {
             let outcome = flow.grant(&repo, &notify).await;

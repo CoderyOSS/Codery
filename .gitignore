@@ -25,3 +25,4 @@ system/orchestrator/ui/node_modules/
 # git worktrees (superpowers)
 .worktrees/
 .superpowers/
+core.*

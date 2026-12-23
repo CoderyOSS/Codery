@@ -15,7 +15,7 @@ pub struct RegistryRow {
 }
 
 /// Ordered migration SQL steps; index + 1 is the schema version.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/v1.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("migrations/v1.sql"), include_str!("migrations/v2.sql")];
 
 /// Current unix epoch seconds.
 pub fn now() -> i64 {
@@ -278,6 +278,40 @@ impl State {
         Ok(deleted > 0)
     }
 
+    // -- agent_grants (item 002): per-project agent scoping ------------------
+
+    /// Bind `agent` (an agent-token name) to a repo it may push. Scoping is
+    /// presence-based: one row for the agent flips it to scoped mode (see
+    /// `scoping::scope_denies`).
+    pub fn agent_grant_upsert(&self, agent: &str, repo: &str) -> anyhow::Result<()> {
+        self.conn.execute(
+            "INSERT INTO agent_grants(agent, repo, created_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(agent, repo) DO NOTHING",
+            rusqlite::params![agent, repo, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Repos `agent` is scoped to, ordered (empty ⇒ the agent is unscoped).
+    pub fn agent_grants_for(&self, agent: &str) -> anyhow::Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT repo FROM agent_grants WHERE agent = ?1 ORDER BY repo")?;
+        let mapped = stmt.query_map([agent], |r| r.get::<_, String>(0))?;
+        Ok(mapped.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Remove one agent-repo binding; true when a row existed. Deleting an
+    /// agent's last row unscopes it (a deliberate, documented direction —
+    /// machine-level access remains the registry's domain).
+    pub fn agent_grant_delete(&self, agent: &str, repo: &str) -> anyhow::Result<bool> {
+        let deleted = self.conn.execute(
+            "DELETE FROM agent_grants WHERE agent = ?1 AND repo = ?2",
+            rusqlite::params![agent, repo],
+        )?;
+        Ok(deleted > 0)
+    }
+
     /// Insert or refresh a control-flow row (`flows`): elevations, setup
     /// runs, and everything a control plane tracks across restarts.
     pub fn flow_insert(
@@ -425,6 +459,7 @@ mod tests {
         for table in [
             "agent_tokens",
             "registry",
+            "agent_grants",
             "blocked_repos",
             "pending",
             "setup_progress",
@@ -441,7 +476,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(version, "1");
+        assert_eq!(version, "2");
     }
 
     #[test]
