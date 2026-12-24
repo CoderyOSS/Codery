@@ -162,6 +162,9 @@ services:
       context: /opt/codery/projects/Codery/images/opendesign
       dockerfile: Dockerfile
     image: codery-od:local
+    # Dockhand always pulls on deploy; this image is local-only (built from
+    # the checkout context above) — same pattern as gitauthgate.
+    pull_policy: never
     container_name: opendesign
     restart: unless-stopped
     env_file:
@@ -182,6 +185,12 @@ services:
       - "127.0.0.1:7456:7456"
     volumes:
       - /opt/codery/data/opendesign:/app/.od
+      # upstream od image creates the open-design user WITHOUT its home dir
+      # (/home is root-owned; passwd promises /home/open-design but nothing
+      # mkdirs it). Agent spawns (opencode under Bun) mkdir $HOME on boot ->
+      # EACCES -> AGENT_EXECUTION_FAILED. Persistent host dir = opencode
+      # auth/config state also survives recreates.
+      - /opt/codery/data/opendesign-home:/home/open-design
       - /opt/codery/projects:/opt/codery/projects
       - /opt/codery/github-app.pem:/run/secrets/github-app.pem:ro
     networks:
