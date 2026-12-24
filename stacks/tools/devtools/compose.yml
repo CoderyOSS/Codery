@@ -1,54 +1,57 @@
-# devtools — TOOLS layer: the developer userland.
+# devtools — the consolidated core-services stack (Zoraxy end-state).
 #
-# Two services are always on; everything else is opt-in through the inclusion
-# list (COMPOSE_PROFILES in this stack's .env — add or remove a name, then
-# Deploy):
+# One Dockhand stack: paseo + apps + openhands + opendesign + playwright. Deployed by
+# OpenMinis in migration phase C (see docs/runbook/openminis-migration.md,
+# Revision 2). Supersedes the per-service staged composes (removed).
 #
-#   always   paseo      coding-agent daemon (code.<domain>, ssh :2222)
-#                        ssh :2222)
-#            apps       terminal environment (ssh :3333, mosh :61000/udp)
-#   browser  playwright headless browser backend — agent browser automation
-#   design   opendesign design workspace (opendesign.<domain>)
-#   db       dbgate     database client (dbgate.<domain>)
-#   gag      gitauthgate GitHub gate (gag.<domain>) + its ntfy broker
-#                       (ntfy.<domain> — the NTF-AI control channel)
+# Ports (all machine-relative, tailnet-only where external):
+#   paseo       127.0.0.1:6767 (Zoraxy route code.),   ${TAILNET_IP}:2222 ssh
+#   openhands   127.0.0.1:8100 (Zoraxy route openhands.)
+#   apps        ${TAILNET_IP}:3333 ssh (mosh),
+#               ${TAILNET_IP}:61000/udp mosh — NO 8000-9000 range: HTTP
+#               services are reached by Zoraxy via codery-net container DNS
+#   opendesign  127.0.0.1:7456 (Zoraxy route opendesign.) — daemon API auth
+#               disabled: Zoraxy edge + tailnet perimeter is the boundary
+#               (sandbox-era model). Without this the SPA 401s everything and
+#               renders the onboarding page as a false-fresh.
+#   dbgate      internal-only (Zoraxy route dbgate. → dbgate:3000); state on
+#               host at /opt/codery/data/dbgate; REMI Mongo pre-provisioned
+#   playwright  internal-only (ws://playwright:3000 on codery-net)
 #
-# Degrades gracefully: a tool that isn't in the list simply doesn't exist —
-# paseo's browser tools fail fast, opendesign previews error until `browser`
-# is enabled alongside it. Zoraxy proxy-hosts for absent tools 502 until the
-# route is disabled too.
-#
-# Upstreams (Zoraxy → codery-net names): paseo:6767, apps:<port> for runtime,
-# ntfy:80 (gag profile),
-# helpers, opendesign:7456, dbgate:3000, ws://playwright:3000.
-#
-# Visibility mounts: apps gets the full /opt/codery root (permissions gate
-# writes: stacks/ is gem-owned, secrets are 0600 sudo-only); paseo gets
-# stacks/ + data/ read-only (no .env). These mounts take effect on the next
-# paseo/apps recreate — combine with other changes, don't deploy for them
-# alone.
+# Port-conflict note: these publishes collide with the codery-ci daemon's
+# TCP/UDP relays (:2222/:3333/:61000). The relay must be stopped BEFORE
+# `docker compose up` — runbook phase C sequencing.
 name: devtools
 
 services:
   paseo:
     image: ${PASEO_IMAGE:?set PASEO_IMAGE in stack .env}
+    # build: + never-pull: image is local-only (dockhand deploys must not
+    # touch registries; GHCR coderyoss/codery:paseo-python is stale 0.11.4).
+    # Mirrors the apps/gate/opendesign pattern. 2026-12-17 paseo update.
+    build:
+      context: /opt/codery/projects/Codery/images/paseo
+      dockerfile: Dockerfile
+    pull_policy: never
     container_name: paseo
     restart: unless-stopped
     env_file:
       - /opt/codery/.env
     environment:
-      PASEO_HOSTNAMES: "code.${DOMAIN_NAME:?set DOMAIN_NAME in stack .env}"
+      PASEO_HOSTNAMES: "code.rancidgrandmas.online"
       PASEO_RELAY_ENABLED: "false"
       PASEO_WEB_UI_ENABLED: "false"
+      # deputy production opt-in (pilot 2026-12-17, deputy commit e6f38e5): guard
+      # bypass + gateway token source.
+      PASEO_DEPUTY_ALLOW_PRODUCTION: "1"
+      PASEO_DEPUTY_TOKEN_FILE: /workspace/paseo-deputy/.gateway-token
+      # deputy gateway URL intentionally omitted: the SE receiver it pointed
+      # at was retired 2026-12-21; deputy remains disabled by its production guard.
       GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
-      # opt-in: when playwright isn't deployed, browser tool calls fail fast
       PLAYWRIGHT_WS_ENDPOINT: ws://playwright:3000/
-      # dockhand.* agent MCP credential
+      # Wired by migration phase C (OpenMinis): Dockhand API token for the
+      # agent's dockhand.* MCP.
       DOCKHAND_API_TOKEN: ${DOCKHAND_API_TOKEN:-}
-      # gate agent wiring (GATE-001): activates only when the stack .env sets GATE_AGENT_HOST/TOKEN (gag profile)
-      GH_HOST: ${GATE_AGENT_HOST:-}
-      GITHUB_ENTERPRISE_TOKEN: ${GATE_AGENT_TOKEN:-}
-      GIT_TERMINAL_PROMPT: "0"
     ports:
       - "127.0.0.1:6767:6767"
       - "${TAILNET_IP:?set TAILNET_IP in stack .env}:2222:2023"
@@ -56,7 +59,6 @@ services:
       - codery-paseo-home:/home/paseo
       - /opt/codery/projects:/workspace
       - /opt/codery/data/opencode:/home/paseo/.local/share/opencode
-      # the LIVE agent config — edit in the repo, next session picks it up
       - /opt/codery/projects/Codery/images/paseo/opencode-config:/home/paseo/.config/opencode
       - /opt/codery/github-app.pem:/run/secrets/github-app.pem:ro
       - /opt/codery/ssh/authorized_keys:/run/secrets/authorized_keys:ro
@@ -72,6 +74,12 @@ services:
         aliases: [paseo]
 
   apps:
+    # build: + never-pull: image is local-only (Dockhand deploys must not
+    # touch registries). Mirrors the opendesign service pattern.
+    build:
+      context: /opt/codery/projects/Codery/images/apps-v2
+      dockerfile: Dockerfile
+    pull_policy: never
     image: ${APPS_IMAGE:?set APPS_IMAGE in stack .env}
     container_name: apps
     restart: unless-stopped
@@ -80,14 +88,15 @@ services:
     environment:
       GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
     ports:
+      # nginx: transition-only. Once every runtime-app route is a Zoraxy
+      # proxy-host (upstream apps:<internal_port>), this publish and the
+      # nginx s6 service are retired.
       - "${TAILNET_IP}:3333:2022"
       - "${TAILNET_IP}:61000:61000/udp"
     volumes:
-      # v2 image (Debian + devbox): single-user nix store, gem-owned.
-      # Old root-owned volume codery-apps-nix retained for rollback.
       - codery-apps-nix-v2:/nix
       - codery-apps-ssh-host-keys:/etc/ssh
-      - ${SSH_DIR:?set SSH_DIR in stack .env}:/home/gem/.ssh:ro
+      - ${SSH_DIR}:/home/gem/.ssh:ro
       - /opt/codery/github-app.pem:/run/secrets/github-app.pem:ro
       - /opt/codery/ssh/authorized_keys:/run/secrets/authorized_keys:ro
       - /opt/codery/projects:/home/gem/projects
@@ -98,29 +107,66 @@ services:
       codery-net:
         aliases: [apps]
 
-  playwright:
-    image: mcr.microsoft.com/playwright:v1.54.1-noble
-    container_name: playwright
+  openhands:
+    # OpenHands Agent Canvas - moved here 2026-12-23 from
+    # /opt/codery/projects/openhands (same stack as the other workspace hosts).
+    # Image pinned; pull_policy: never keeps deploys hermetic like paseo/apps
+    # (upgrade = docker pull ghcr.io/openhands/agent-canvas:<tag>, bump the
+    # tag here, Deploy). pids_limit: the systemd DefaultTasksMax default is
+    # 15% of kernel.threads-max = 19,129 tasks (procs+threads) per container;
+    # 4-way agent concurrency breached it ("can't start new thread"). 40k is
+    # ~2x headroom; host RAM (16G) is the next real ceiling.
+    image: ghcr.io/openhands/agent-canvas:1.58.0
+    pull_policy: never
+    container_name: openhands
     restart: unless-stopped
-    profiles: [browser]
-    user: pwuser
-    working_dir: /home/pwuser
-    init: true
-    ipc: host
-    command: ["npx", "-y", "playwright@1.54.1", "run-server", "--port", "3000", "--host", "0.0.0.0"]
+    pids_limit: 40000
+    env_file:
+      # Stack-local secrets - dockhand mounts stacks/ but NOT /opt/codery/data,
+      # so this lives here (deploy:deploy 0600, same convention as
+      # /opt/codery/.env): LOCAL_BACKEND_API_KEY (gates the backend; the Canvas
+      # UI prompts for it) + OH_SECRET_KEY (protects secrets in the state
+      # volume). Rotate: edit the file, Deploy (recreates this service only).
+      - /opt/codery/stacks/devtools/openhands.env
+    environment:
+      AGENT_CANVAS_DISABLE_TELEMETRY: "1"
+      # GitHub App auth - shared kit mounted RO below. GIT_CONFIG_SYSTEM is the
+      # kit's openhands gitconfig (credential helper with inline vars +
+      # useHttpPath + safe.directory /projects/*); PATH prepend lets agents run
+      # github-push / github-app-token bare. Handoff:
+      # minis://workspace/openhands-github-auth-20261223.md
+      GIT_CONFIG_SYSTEM: /opt/github-auth/gitconfig-openhands
+      GITHUB_APP_ID: "3214221"
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+      PATH: /opt/github-auth/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    ports:
+      - "127.0.0.1:8100:8000"
+    volumes:
+      # State (settings, LLM keys, conversations) - named volume, external:
+      # survives container loss; SQLite inside, do NOT bind-mount this dir.
+      - codery-openhands-data:/home/openhands/.openhands
+      # Projects tree rw - image runs uid 10001; host carries ACL u:10001:rwX.
+      - /opt/codery/projects:/projects:rw
+      # Shared GitHub auth kit + PEM single source.
+      - /opt/codery/data/github-auth:/opt/github-auth:ro
+      - /opt/codery/github-app.pem:/run/secrets/github-app.pem:ro
     networks:
       codery-net:
-        aliases: [playwright]
+        aliases: [openhands]
 
   opendesign:
-    # OPENDESIGN_IMAGE points at a locally built tag — see INSTANCE docs.
-    # The wrapper is only FROM od:<version> + `npm i -g opencode-ai`, so
-    # building on-host (docker build -t codery-od:<date> images/opendesign)
-    # is cheap and needs no registry auth.
-    image: ${OPENDESIGN_IMAGE:?set OPENDESIGN_IMAGE in stack .env}
+    profiles: [design]
+    # built on-host from the Codery checkout (base image is public; only the
+    # opencode CLI layer is ours). Rebuild: Deploy with build enabled.
+    build:
+      context: /opt/codery/projects/Codery/images/opendesign
+      dockerfile: Dockerfile
+    image: codery-od:local
+    # Dockhand always pulls on deploy; this image is local-only (built from
+    # the checkout context above) — same pattern as gitauthgate.
+    pull_policy: never
     container_name: opendesign
     restart: unless-stopped
-    profiles: [design]
     env_file:
       - /opt/codery/.env
     environment:
@@ -128,16 +174,23 @@ services:
       NODE_OPTIONS: --max-old-space-size=192
       OD_BIND_HOST: 0.0.0.0
       OD_PORT: "7456"
-      OD_ALLOWED_ORIGINS: https://opendesign.${DOMAIN_NAME:?set DOMAIN_NAME in stack .env}
-      # daemon Bearer auth off: the browser never receives a WWW-Authenticate
-      # challenge, so with auth on the SPA silently 401s and renders the
-      # onboarding page as a false-fresh. Boundary = Zoraxy edge + tailnet.
+      OD_ALLOWED_ORIGINS: https://opendesign.rancidgrandmas.online
+      # Daemon-side Bearer auth off: the browser never prompts for the token
+      # (no WWW-Authenticate on 401), so with auth on the SPA renders the
+      # onboarding page as a false-fresh. The Zoraxy edge + tailnet perimeter
+      # is the auth boundary — same model the sandbox-era deployment used.
       OD_DISABLE_API_AUTH: "1"
       PLAYWRIGHT_WS_ENDPOINT: ws://playwright:3000/
     ports:
       - "127.0.0.1:7456:7456"
     volumes:
       - /opt/codery/data/opendesign:/app/.od
+      # upstream od image creates the open-design user WITHOUT its home dir
+      # (/home is root-owned; passwd promises /home/open-design but nothing
+      # mkdirs it). Agent spawns (opencode under Bun) mkdir $HOME on boot ->
+      # EACCES -> AGENT_EXECUTION_FAILED. Persistent host dir = opencode
+      # auth/config state also survives recreates.
+      - /opt/codery/data/opendesign-home:/home/open-design
       - /opt/codery/projects:/opt/codery/projects
       - /opt/codery/github-app.pem:/run/secrets/github-app.pem:ro
     networks:
@@ -145,22 +198,15 @@ services:
 
   gitauthgate:
     # GATE_IMAGE points at a locally built tag — see
-    # docs/guides/gitauthgate-setup.md. The image is one static musl binary
-    # (no git, no shell), so building on-host (docker build -t
-    # codery-gitgate:<tag> images/gate) is cheap and needs no registry auth.
-    # Config model (GATE-001/009/013, opendesign placement): secrets
-    # (GATE_TOKEN_ENC_KEY, GATE_MACHINE_LOGIN, and the ntfy channel —
-    # NTFY_URL/NTFY_TOPIC/NTFY_ANSWERS_TOPIC/NTFY_TOKEN, all four or the
-    # gate refuses to boot) come from /opt/codery/.env via env_file;
-    # routing values are pinned here. The 23080 loopback publish is for
-    # host-side curl checks only — Zoraxy reaches the container by DNS
-    # alias. NTFY_URL must be byte-identical to the address the NTF-AI
-    # app subscribes with (https://ntfy.$DOMAIN_NAME).
-    # pull_policy: never — dockhand always pulls on deploy; the image is
-    # local-only (DockerHub publication pending), so pulling must be off.
-    # The deployed stacks/ copy also carries a build: section (absolute
-    # path) for the same reason — mirror it when syncing.
+    # docs/guides/gitauthgate-setup.md. Static musl binary on scratch;
+    # on-host build: docker build -t codery-gitgate:<tag> images/gate
+    # pull_policy: never — dockhand always pulls on deploy; image is
+    # local-only (DockerHub publication pending). build: mirrors the
+    # apps-service pattern for the same reason.
     image: ${GATE_IMAGE:?set GATE_IMAGE in stack .env}
+    build:
+      context: /opt/codery/projects/Codery/images/gate
+      dockerfile: Dockerfile
     pull_policy: never
     container_name: gitauthgate
     restart: unless-stopped
@@ -168,7 +214,6 @@ services:
     env_file:
       - /opt/codery/.env
     environment:
-      # empty ⇒ fallback mode: internal alias http://gitauthgate:8080 (GATE-001)
       # GATE-specific key in the stack .env — no generic DOMAIN_NAME coupling (GATE-013).
       GATE_PUBLIC_URL: ${GATE_PUBLIC_URL:?set GATE_PUBLIC_URL in stack .env}
       GATE_LISTEN_ADDR: 0.0.0.0:8080
@@ -211,27 +256,48 @@ services:
         aliases: [ntfy]
 
   dbgate:
+    profiles: [db]
+    # Web DB client (Mongo/Postgres/MySQL/SQLite/Redis/...) — the general
+    # database UI for any project DB on codery-net. Reached via Zoraxy
+    # (dbgate.rancidgrandmas.online → dbgate:3000), never host-published.
+    # Saved connections/scripts persist on the host (container stores its
+    # state in /root/.dbgate). The REMI Mongo connection is pre-provisioned
+    # via env; further connections are configured in the UI and survive
+    # recreation via the bind mount.
     image: dbgate/dbgate:latest
     container_name: dbgate
     restart: unless-stopped
-    profiles: [db]
-    environment: {}
-      # Pre-provision connections here if you want them ready on first boot
-      # (else configure in the UI — both persist via the bind mount):
-      # CONNECTIONS: my-mongo
-      # LABEL_my-mongo: My MongoDB
-      # URL_my-mongo: mongodb://mongo:27017
-      # ENGINE_my-mongo: mongo@dbgate-plugin-mongo
+    environment:
+      CONNECTIONS: remi
+      LABEL_remi: REMI MongoDB
+      URL_remi: mongodb://mongo:27017
+      ENGINE_remi: mongo@dbgate-plugin-mongo
     volumes:
       - /opt/codery/data/dbgate:/root/.dbgate
     networks:
       codery-net: {}
+
+  playwright:
+    profiles: [browser]
+    image: mcr.microsoft.com/playwright:v1.54.1-noble
+    container_name: playwright
+    restart: unless-stopped
+    user: pwuser
+    working_dir: /home/pwuser
+    init: true
+    ipc: host
+    command: ["npx", "-y", "playwright@1.54.1", "run-server", "--port", "3000", "--host", "0.0.0.0"]
+    networks:
+      codery-net:
+        aliases: [playwright]
 
 networks:
   codery-net:
     external: true
 
 volumes:
+  codery-openhands-data:
+    external: true
   codery-ntfy-data:
   codery-paseo-home:
     external: true
