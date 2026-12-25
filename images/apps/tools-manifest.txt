@@ -1,2 +1,2 @@
-cloc
-vim
+legacyPackages.x86_64-linux.elixir
+legacyPackages.x86_64-linux.postgresql
