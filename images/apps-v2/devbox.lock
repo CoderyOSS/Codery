@@ -582,41 +582,51 @@
         }
       }
     },
-    "rebar3@latest": {
-      "last_modified": "2026-11-15T01:20:14Z",
-      "resolved": "github:NixOS/nixpkgs/1c872b8c508bbbfebc1b0b74777ff391ce0a574c#rebar3",
+    "rebar3@3.24.0": {
+      "last_modified": "2024-12-26T01:25:00Z",
+      "resolved": "github:NixOS/nixpkgs/16e046229f3b4f53257973a5532bcbb72457d2f2#rebar3",
       "source": "devbox-search",
-      "version": "3.28.0",
+      "version": "3.24.0",
       "systems": {
         "aarch64-darwin": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/flza6b4rrdva4k1gmz94igbdxf7qpdlx-rebar3-3.28.0",
+              "path": "/nix/store/j8x4awhnv0jnbg5y3b7i61jphgl5ikp8-rebar3-3.24.0",
               "default": true
             }
           ],
-          "store_path": "/nix/store/flza6b4rrdva4k1gmz94igbdxf7qpdlx-rebar3-3.28.0"
+          "store_path": "/nix/store/j8x4awhnv0jnbg5y3b7i61jphgl5ikp8-rebar3-3.24.0"
         },
         "aarch64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/9hagjc4flvm3kjyrbj6gv30xm2xhgz65-rebar3-3.28.0",
+              "path": "/nix/store/iaj9f0501klpszxyzpzabfyf0lir3b3v-rebar3-3.24.0",
               "default": true
             }
           ],
-          "store_path": "/nix/store/9hagjc4flvm3kjyrbj6gv30xm2xhgz65-rebar3-3.28.0"
+          "store_path": "/nix/store/iaj9f0501klpszxyzpzabfyf0lir3b3v-rebar3-3.24.0"
+        },
+        "x86_64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/xyha83p1q95zkwzflqf9iy5p7fi8539y-rebar3-3.24.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/xyha83p1q95zkwzflqf9iy5p7fi8539y-rebar3-3.24.0"
         },
         "x86_64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/352620775zzgy4z5dmkrmzyk4njkpr8b-rebar3-3.28.0",
+              "path": "/nix/store/0320iwslqglskr2jmak6x5wq6sssybqa-rebar3-3.24.0",
               "default": true
             }
           ],
-          "store_path": "/nix/store/352620775zzgy4z5dmkrmzyk4njkpr8b-rebar3-3.28.0"
+          "store_path": "/nix/store/0320iwslqglskr2jmak6x5wq6sssybqa-rebar3-3.24.0"
         }
       }
     },

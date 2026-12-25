@@ -11,7 +11,7 @@
     "elixir@latest",
     "erlang@latest",
     "elixir-ls@latest",
-    "rebar3@latest",
+    "rebar3@3.24.0",
     "bun@latest",
     "pnpm@latest",
     "yarn@latest",
